@@ -19,36 +19,52 @@ data class AppReleaseInfo(
     val apkUrl: String
 )
 
+sealed class UpdateCheckResult {
+    data class Available(val release: AppReleaseInfo) : UpdateCheckResult()
+    data object UpToDate : UpdateCheckResult()
+    data object Failed : UpdateCheckResult()
+}
+
 object AppUpdater {
     private const val GITHUB_LATEST_RELEASE_API =
         "https://api.github.com/repos/jardinzx/videoloader/releases/latest"
 
-    suspend fun checkForUpdate(context: Context): AppReleaseInfo? = withContext(Dispatchers.IO) {
-        runCatching {
+    suspend fun checkForUpdate(context: Context): UpdateCheckResult = withContext(Dispatchers.IO) {
+        var conn: HttpURLConnection? = null
+        try {
             val currentVersion = getLocalVersionName(context)
-            val conn = (URL(GITHUB_LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
+            val connection = (URL(GITHUB_LATEST_RELEASE_API).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 6000
                 readTimeout = 6000
                 setRequestProperty("Accept", "application/vnd.github+json")
+                setRequestProperty("User-Agent", "VideoLoader-Android")
             }
-            if (conn.responseCode != 200) return@withContext null
-            val json = JSONObject(conn.inputStream.bufferedReader().readText())
-            val remoteTag = json.optString("tag_name").removePrefix("v").trim()
-            if (!isNewerVersion(remoteTag, currentVersion)) return@withContext null
+            conn = connection
+            if (connection.responseCode !in 200..299) return@withContext UpdateCheckResult.Failed
 
-            val assets = json.optJSONArray("assets") ?: return@withContext null
+            val json = JSONObject(connection.inputStream.bufferedReader().readText())
+            val remoteTag = json.optString("tag_name").removePrefix("v").trim()
+            if (!isNewerVersion(remoteTag, currentVersion)) return@withContext UpdateCheckResult.UpToDate
+
+            val assets = json.optJSONArray("assets") ?: return@withContext UpdateCheckResult.UpToDate
             for (i in 0 until assets.length()) {
                 val asset = assets.getJSONObject(i)
                 val name = asset.optString("name")
                 if (name.endsWith(".apk", ignoreCase = true)) {
-                    return@withContext AppReleaseInfo(
-                        versionName = remoteTag,
-                        apkUrl = asset.getString("browser_download_url")
+                    return@withContext UpdateCheckResult.Available(
+                        AppReleaseInfo(
+                            versionName = remoteTag,
+                            apkUrl = asset.getString("browser_download_url")
+                        )
                     )
                 }
             }
-            null
-        }.getOrNull()
+            UpdateCheckResult.UpToDate
+        } catch (_: Exception) {
+            UpdateCheckResult.Failed
+        } finally {
+            conn?.disconnect()
+        }
     }
 
     suspend fun downloadAndInstall(
@@ -56,19 +72,27 @@ object AppUpdater {
         apkUrl: String,
         onProgress: (Int) -> Unit
     ): Result<Unit> = withContext(Dispatchers.IO) {
+        var conn: HttpURLConnection? = null
         runCatching {
             val updatesDir = File(context.cacheDir, "updates").apply { mkdirs() }
             val apkFile = File(updatesDir, "update.apk")
+            if (apkFile.exists()) apkFile.delete()
 
-            val conn = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
+            val connection = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
                 connectTimeout = 10000
                 readTimeout = 20000
                 instanceFollowRedirects = true
+                setRequestProperty("User-Agent", "VideoLoader-Android")
             }
-            val total = conn.contentLengthLong.coerceAtLeast(1L)
+            conn = connection
+            if (connection.responseCode !in 200..299) {
+                error("HTTP ${connection.responseCode}")
+            }
+
+            val total = connection.contentLengthLong
             var downloaded = 0L
 
-            conn.inputStream.use { input ->
+            connection.inputStream.use { input ->
                 apkFile.outputStream().use { output ->
                     val buf = ByteArray(16 * 1024)
                     while (true) {
@@ -76,7 +100,11 @@ object AppUpdater {
                         if (read <= 0) break
                         output.write(buf, 0, read)
                         downloaded += read
-                        onProgress(((downloaded * 100) / total).toInt().coerceIn(0, 100))
+                        if (total > 0L) {
+                            onProgress(((downloaded * 100) / total).toInt().coerceIn(0, 100))
+                        } else {
+                            onProgress(-1)
+                        }
                     }
                 }
             }
@@ -84,12 +112,13 @@ object AppUpdater {
             withContext(Dispatchers.Main) {
                 launchInstaller(context, apkFile)
             }
+        }.also {
+            conn?.disconnect()
         }
     }
 
-    fun canInstallPackages(context: Context): Boolean {
-        return context.packageManager.canRequestPackageInstalls()
-    }
+    fun canInstallPackages(context: Context): Boolean =
+        context.packageManager.canRequestPackageInstalls()
 
     fun openInstallPermissionSettings(context: Context) {
         val intent = Intent(
@@ -124,8 +153,9 @@ object AppUpdater {
     }
 
     private fun isNewerVersion(remote: String, local: String): Boolean {
-        val r = remote.split(".").mapNotNull { it.toIntOrNull() }
-        val l = local.split(".").mapNotNull { it.toIntOrNull() }
+        val numRegex = Regex("""\d+""")
+        val r = numRegex.findAll(remote.substringBefore('-')).map { it.value.toInt() }.toList()
+        val l = numRegex.findAll(local.substringBefore('-')).map { it.value.toInt() }.toList()
         val maxLen = maxOf(r.size, l.size)
         for (i in 0 until maxLen) {
             val rv = r.getOrElse(i) { 0 }

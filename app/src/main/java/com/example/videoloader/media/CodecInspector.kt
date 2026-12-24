@@ -3,11 +3,18 @@ package com.example.videoloader.media
 import android.media.MediaExtractor
 import android.media.MediaFormat
 
+enum class Mp4Compatibility {
+    COMPATIBLE,
+    REMUX_AUDIO_ONLY,
+    FULL_REENCODE
+}
+
 object CodecInspector {
-    fun isWhatsAppCompatibleMp4(filePath: String): Boolean {
+    fun inspectForWhatsApp(filePath: String): Mp4Compatibility {
         val extractor = MediaExtractor()
         return try {
             extractor.setDataSource(filePath)
+            var hasVideo = false
             var videoOk = true
             var audioOk = true
 
@@ -15,14 +22,21 @@ object CodecInspector {
                 val format = extractor.getTrackFormat(i)
                 val mime = format.getString(MediaFormat.KEY_MIME)?.lowercase().orEmpty()
                 if (mime.startsWith("video/")) {
-                    videoOk = (mime == MediaFormat.MIMETYPE_VIDEO_AVC)
+                    hasVideo = true
+                    videoOk = videoOk && (mime == MediaFormat.MIMETYPE_VIDEO_AVC)
                 } else if (mime.startsWith("audio/")) {
-                    audioOk = (mime == MediaFormat.MIMETYPE_AUDIO_AAC || mime == MediaFormat.MIMETYPE_AUDIO_MPEG)
+                    audioOk = audioOk && (mime == MediaFormat.MIMETYPE_AUDIO_AAC)
                 }
             }
-            videoOk && audioOk
+
+            when {
+                !hasVideo -> Mp4Compatibility.FULL_REENCODE
+                videoOk && audioOk -> Mp4Compatibility.COMPATIBLE
+                videoOk && !audioOk -> Mp4Compatibility.REMUX_AUDIO_ONLY
+                else -> Mp4Compatibility.FULL_REENCODE
+            }
         } catch (_: Exception) {
-            false
+            Mp4Compatibility.FULL_REENCODE
         } finally {
             extractor.release()
         }

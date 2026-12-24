@@ -7,11 +7,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 object YtDlpEngine {
     private val initMutex = Mutex()
+    val engineMutex = Mutex()
+
     @Volatile
     private var initialized = false
 
@@ -27,21 +28,35 @@ object YtDlpEngine {
         }
     }
 
-    suspend fun tryUpdate(context: Context, useNightly: Boolean = false): Boolean {
-        ensureInitialized(context)
-        val channel = if (useNightly) {
-            YoutubeDL.UpdateChannel.NIGHTLY
-        } else {
-            YoutubeDL.UpdateChannel.STABLE
+    suspend fun tryBackgroundUpdate(context: Context): Boolean {
+        if (!engineMutex.tryLock()) return false
+        return try {
+            updateLocked(context, YoutubeDL.UpdateChannel.STABLE)
+        } finally {
+            engineMutex.unlock()
         }
-        return withTimeoutOrNull(10_000L) {
-            withContext(Dispatchers.IO) {
-                runCatching {
-                    YoutubeDL.getInstance().updateYoutubeDL(context.applicationContext, channel)
-                    true
-                }.getOrDefault(false)
+    }
+
+    suspend fun updateBlocking(context: Context, useNightly: Boolean = false): Boolean {
+        return engineMutex.withLock {
+            val channel = if (useNightly) {
+                YoutubeDL.UpdateChannel.NIGHTLY
+            } else {
+                YoutubeDL.UpdateChannel.STABLE
             }
-        } ?: false
+            updateLocked(context, channel)
+        }
+    }
+
+    private suspend fun updateLocked(
+        context: Context,
+        channel: YoutubeDL.UpdateChannel
+    ): Boolean = withContext(Dispatchers.IO) {
+        ensureInitialized(context)
+        runCatching {
+            val status = YoutubeDL.getInstance().updateYoutubeDL(context.applicationContext, channel)
+            status == YoutubeDL.UpdateStatus.DONE || status == YoutubeDL.UpdateStatus.ALREADY_UP_TO_DATE
+        }.getOrDefault(false)
     }
 
     fun quickJsPath(context: Context): String? {

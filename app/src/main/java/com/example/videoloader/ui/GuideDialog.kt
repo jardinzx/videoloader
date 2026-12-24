@@ -24,6 +24,9 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.net.toUri
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.media3.common.MediaItem
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
@@ -56,11 +59,7 @@ fun GuideDialog(onDismiss: () -> Unit) {
             topBar = {
                 TopAppBar(
                     title = {
-                        Text(
-                            selectedGuide?.title ?: "Видеоинструкции",
-                            fontSize = 19.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Text(selectedGuide?.title ?: "Видеоинструкции", fontSize = 19.sp, fontWeight = FontWeight.Bold)
                     },
                     navigationIcon = {
                         if (selectedGuide != null) {
@@ -71,7 +70,7 @@ fun GuideDialog(onDismiss: () -> Unit) {
                     },
                     actions = {
                         TextButton(onClick = onDismiss) {
-                            Text("ЗАКРЫТЬ", fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                            Text("ЗАКРЫТЬ", fontSize = 16.sp, fontWeight = FontWeight.Bold)
                         }
                     }
                 )
@@ -95,14 +94,9 @@ fun GuideDialog(onDismiss: () -> Unit) {
                             modifier = Modifier.padding(14.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Icon(
-                                Icons.Default.Info,
-                                contentDescription = null,
-                                tint = Color(0xFFF57F17),
-                                modifier = Modifier.size(26.dp)
-                            )
+                            Icon(Icons.Default.Info, contentDescription = null, tint = Color(0xFFF57F17), modifier = Modifier.size(26.dp))
                             Text(
-                                text = "Обратите внимание: со временем внешний вид и дизайн кнопок в приложениях (YouTube, TikTok, Instagram, Facebook) могут немного отличаться от видео, но сам порядок действий не меняется.",
+                                text = "Внешний вид кнопок в YouTube, TikTok, Instagram и Facebook со временем немного меняется, но сам порядок действий остаётся таким же.",
                                 fontSize = 15.sp,
                                 color = Color(0xFF4E342E),
                                 lineHeight = 20.sp
@@ -115,22 +109,34 @@ fun GuideDialog(onDismiss: () -> Unit) {
                             onClick = { selectedGuide = item },
                             colors = ButtonDefaults.buttonColors(containerColor = item.color),
                             shape = RoundedCornerShape(16.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(64.dp)
+                            modifier = Modifier.fillMaxWidth().height(64.dp)
                         ) {
                             Icon(item.icon, contentDescription = null, modifier = Modifier.size(26.dp))
                             Spacer(Modifier.width(12.dp))
                             Text(item.title, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                         }
                     }
+
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = Color(0xFFE8F5E9)),
+                        shape = RoundedCornerShape(14.dp)
+                    ) {
+                        Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Text("Если на Xiaomi не видно скачанный звук в приложении «Музыка»", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color(0xFF1B5E20))
+                            Text(
+                                "1. Проще всего нажать кнопку «Мои скачанные файлы» на главном экране этой программы — там всегда всё видно.\n" +
+                                        "2. Если хочется видеть файлы в самой «Музыке» на Xiaomi: откройте «Музыка» → Настройки → Расширенные настройки → Фильтр аудиофайлов → выключите фильтр «По размеру» и «По длительности».",
+                                fontSize = 14.sp,
+                                color = Color(0xFF2E7D32),
+                                lineHeight = 20.sp
+                            )
+                        }
+                    }
                 }
             } else {
                 GuideVideoPlayer(
                     rawRes = current.rawRes,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(padding)
+                    modifier = Modifier.fillMaxSize().padding(padding)
                 )
             }
         }
@@ -140,6 +146,7 @@ fun GuideDialog(onDismiss: () -> Unit) {
 @Composable
 private fun GuideVideoPlayer(@RawRes rawRes: Int, modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val player = remember(rawRes) {
         ExoPlayer.Builder(context).build().apply {
             val uri = "android.resource://${context.packageName}/$rawRes".toUri()
@@ -149,8 +156,17 @@ private fun GuideVideoPlayer(@RawRes rawRes: Int, modifier: Modifier = Modifier)
         }
     }
 
-    DisposableEffect(rawRes) {
-        onDispose { player.release() }
+    DisposableEffect(lifecycleOwner, player) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                player.pause()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            player.release()
+        }
     }
 
     AndroidView(

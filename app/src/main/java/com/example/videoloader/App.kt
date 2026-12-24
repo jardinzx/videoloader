@@ -21,6 +21,7 @@ class App : Application() {
             .build()
 
         val request = PeriodicWorkRequestBuilder<EngineUpdateWorker>(24, TimeUnit.HOURS)
+            .setInitialDelay(6, TimeUnit.HOURS)
             .setConstraints(constraints)
             .build()
 

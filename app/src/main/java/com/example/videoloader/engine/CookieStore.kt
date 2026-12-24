@@ -10,7 +10,7 @@ enum class SocialPlatform(
     val loginUrl: String,
     val cookieUrls: List<String>,
     val cookieDomain: String,
-    val requiredCookieName: String
+    val requiredCookies: List<String>
 ) {
     FACEBOOK(
         title = "Facebook",
@@ -18,7 +18,7 @@ enum class SocialPlatform(
         loginUrl = "https://m.facebook.com/login/",
         cookieUrls = listOf("https://www.facebook.com", "https://m.facebook.com", "https://facebook.com"),
         cookieDomain = ".facebook.com",
-        requiredCookieName = "c_user"
+        requiredCookies = listOf("c_user", "xs")
     ),
     INSTAGRAM(
         title = "Instagram",
@@ -26,7 +26,7 @@ enum class SocialPlatform(
         loginUrl = "https://www.instagram.com/accounts/login/",
         cookieUrls = listOf("https://www.instagram.com", "https://instagram.com"),
         cookieDomain = ".instagram.com",
-        requiredCookieName = "sessionid"
+        requiredCookies = listOf("sessionid")
     )
 }
 
@@ -34,7 +34,7 @@ object CookieStore {
     private const val PREFS_NAME = "cookie_prefs"
 
     fun cookiesFile(context: Context, platform: SocialPlatform): File {
-        val dir = File(context.filesDir, "cookies").apply { mkdirs() }
+        val dir = File(context.noBackupFilesDir, "cookies").apply { mkdirs() }
         return File(dir, platform.fileName)
     }
 
@@ -67,7 +67,7 @@ object CookieStore {
             }
         }
 
-        if (!cookieMap.containsKey(platform.requiredCookieName)) {
+        if (platform.requiredCookies.any { !cookieMap.containsKey(it) }) {
             return false
         }
 
@@ -86,8 +86,17 @@ object CookieStore {
 
     fun clearCookies(context: Context, platform: SocialPlatform) {
         cookiesFile(context, platform).delete()
-        CookieManager.getInstance().removeAllCookies(null)
-        CookieManager.getInstance().flush()
+        val cm = CookieManager.getInstance()
+        for (u in platform.cookieUrls) {
+            val raw = cm.getCookie(u) ?: continue
+            raw.split(";").forEach { part ->
+                val name = part.substringBefore('=').trim()
+                if (name.isNotEmpty()) {
+                    cm.setCookie(u, "$name=; Max-Age=0; Path=/")
+                }
+            }
+        }
+        cm.flush()
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit().remove("ua_${platform.name}").apply()
     }

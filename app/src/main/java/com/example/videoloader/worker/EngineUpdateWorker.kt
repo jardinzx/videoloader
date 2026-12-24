@@ -10,7 +10,7 @@ class EngineUpdateWorker(
     params: WorkerParameters
 ) : CoroutineWorker(appContext, params) {
     override suspend fun doWork(): Result {
-        YtDlpEngine.tryUpdate(applicationContext, useNightly = false)
+        YtDlpEngine.tryBackgroundUpdate(applicationContext)
         return Result.success()
     }
 }

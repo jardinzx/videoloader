@@ -11,15 +11,33 @@ object UrlExtractor {
         "facebook.com", "fb.watch", "fb.com"
     )
 
-    fun extractCleanUrl(rawText: String?): String? {
-        if (rawText.isNullOrBlank()) return null
-        val candidates = urlRegex.findAll(rawText)
-            .map { it.value.trimEnd('.', ',', '!', '?', ';', ')') }
-            .toList()
+    fun extractAllCleanUrls(rawText: String?): List<String> {
+        if (rawText.isNullOrBlank()) return emptyList()
+        val seen = linkedSetOf<String>()
+        urlRegex.findAll(rawText).forEach { match ->
+            val cleaned = match.value.trimEnd('.', ',', '!', '?', ';', ')', ']', '»', '”', '’', '…', ':')
+            if (cleaned.startsWith("http://", true) || cleaned.startsWith("https://", true)) {
+                seen.add(cleaned)
+            }
+        }
+        return seen.toList()
+    }
 
-        return candidates.firstOrNull { url ->
-            val host = runCatching { URI(url).host?.lowercase().orEmpty() }.getOrDefault("")
-            supportedHosts.any { host == it || host.endsWith(".$it") }
-        } ?: candidates.firstOrNull()
+    fun extractCleanUrl(rawText: String?): String? = extractAllCleanUrls(rawText).firstOrNull()
+
+    fun isSupportedVideoHost(url: String): Boolean {
+        val host = runCatching { URI(url).host?.lowercase().orEmpty() }.getOrDefault("")
+        return supportedHosts.any { host == it || host.endsWith(".$it") }
+    }
+
+    fun detectPlatformLabel(url: String): String {
+        val host = runCatching { URI(url).host?.lowercase().orEmpty() }.getOrDefault("")
+        return when {
+            "youtube.com" in host || "youtu.be" in host -> "YouTube"
+            "tiktok.com" in host || "tiktokv.com" in host -> "TikTok"
+            "instagram.com" in host || "instagr.am" in host -> "Instagram"
+            "facebook.com" in host || "fb.watch" in host || "fb.com" in host -> "Facebook"
+            else -> host.removePrefix("www.").ifBlank { "Сайт" }
+        }
     }
 }
